@@ -1,11 +1,27 @@
 # I.D. — Creative Suite Design
 
+[![CI](https://github.com/Ethan-da-Tech-Wizard/creative-suite-spec/actions/workflows/ci.yml/badge.svg)](https://github.com/Ethan-da-Tech-Wizard/creative-suite-spec/actions/workflows/ci.yml)
+
 Design specifications and a procedural sample generator for a desktop creative-suite concept.
 
 **Status:** Design and supporting tools  
 **Built with:** Python and design documents
 
-[Project guide](docs/PROJECT_GUIDE.md) · [Every file explained](docs/FILE_GUIDE.md) · [Licenses and dependencies](docs/LICENSE_REVIEW.md)
+[Project guide](docs/PROJECT_GUIDE.md) · [Every file explained](docs/FILE_GUIDE.md) · [Licenses and dependencies](docs/LICENSE_REVIEW.md) · [Security policy](SECURITY.md)
+
+## Quick Start
+
+```bash
+git clone https://github.com/Ethan-da-Tech-Wizard/creative-suite-spec.git
+cd creative-suite-spec
+python3 -m unittest discover -s tests -v
+```
+
+To synthesize the starter WAV sample library (requires `numpy` and `scipy`):
+
+```bash
+python3 generate_samples.py
+```
 
 ## Start here
 
@@ -20,10 +36,16 @@ Design specifications and a procedural sample generator for a desktop creative-s
 | Path | Role |
 | --- | --- |
 | [docs/](docs/) | Project documentation, decisions, and reference material (6 tracked entries). |
+| [tests/](tests/) | Automated specification and generator test suite. |
+| [.github/](.github/) | Least-privilege CI workflow and Dependabot configuration. |
 
 ## Scope and current limits
 
 The larger NeonDAW application is maintained in the separate I.D.E.A.S. repository.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for responsible disclosure instructions.
 
 ## License
 

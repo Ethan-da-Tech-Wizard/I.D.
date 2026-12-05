@@ -51,7 +51,10 @@ def create_dir(name):
     Side effects:
         Creates BASE_DIR and the category folder on disk; safe to call repeatedly.
     """
-    path = os.path.join(BASE_DIR, name)
+    base = os.path.realpath(BASE_DIR)
+    path = os.path.realpath(os.path.join(base, name))
+    if os.path.commonpath([base, path]) != base:
+        raise ValueError(f"Invalid category directory: {name!r}")
 
     # exist_ok makes re-running the script idempotent instead of raising FileExistsError.
     os.makedirs(path, exist_ok=True)
@@ -76,7 +79,10 @@ def save_wav(folder, filename, data):
     Side effects:
         Writes (or overwrites) one mono WAV file at SAMPLE_RATE.
     """
-    path = os.path.join(folder, filename)
+    folder_real = os.path.realpath(folder)
+    path = os.path.realpath(os.path.join(folder_real, filename))
+    if os.path.commonpath([folder_real, path]) != folder_real or path == folder_real:
+        raise ValueError(f"Invalid output filename: {filename!r}")
 
     # Clip first: a float above 1.0 would overflow int16 and wrap to a loud negative value (a harsh
     # click). Clipping instead causes only mild distortion on rare peaks.
