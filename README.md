@@ -17,11 +17,15 @@ cd creative-suite-spec
 python3 -m unittest discover -s tests -v
 ```
 
-To synthesize the starter WAV sample library (requires `numpy` and `scipy`):
+To synthesize the starter WAV sample library (requires `numpy`; uses `scipy.io.wavfile` if installed or Python's stdlib `wave` module otherwise):
 
 ```bash
-python3 generate_samples.py
+python3 generate_samples.py --output-dir ./id_app/samples
 ```
+
+## Verified test & synthesis run
+
+![Verified test suite and procedural WAV generation output](docs/assets/verified-run.png)
 
 ## Start here
 

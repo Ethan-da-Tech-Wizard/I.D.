@@ -21,14 +21,21 @@
 # Outputs: id_app/samples/{drums,bass,synths}/*.wav next to this file, 16-bit mono PCM at 44.1 kHz:
 #          drums/kick.wav, snare.wav, hihat.wav; bass/wub.wav, sub.wav; synths/pluck.wav, pad.wav.
 #          Existing files with the same names are overwritten.
-# Run    : python3 generate_samples.py       (needs numpy and scipy)
-# Limits : there are no automated tests. Waveforms are mathematically simple (for example the square
-#          wave in generate_pluck is not band-limited, so it aliases at high pitch) and the "pad" is a
-#          bare sine with no fade, which can click at its start and end. These are demo sounds.
+# Run    : python3 generate_samples.py [--output-dir DIR]
+#          (needs numpy; uses scipy.io.wavfile when available, stdlib wave otherwise)
+# Limits : Waveforms are mathematically simple (for example the square wave in generate_pluck is not
+#          band-limited, so it aliases at high pitch) and the "pad" is a bare sine with no fade,
+#          which can click at its start and end. These are demo sounds.
 
+import argparse
 import os
+import wave
 import numpy as np
-from scipy.io import wavfile
+
+try:
+    from scipy.io import wavfile
+except ImportError:
+    wavfile = None
 
 # Sample rate in Hz: 44.1 kHz is the CD standard and covers the audible range (Nyquist limit 22.05 kHz).
 # Every duration below is converted to a sample count by multiplying by this value.
@@ -36,25 +43,47 @@ SAMPLE_RATE = 44100
 
 # Output root, anchored to this file so the result does not depend on the caller's working directory.
 # "id_app" is the folder name the creative-suite app expects to load its starter samples from.
-BASE_DIR = os.path.join(os.path.dirname(__file__), "id_app", "samples")
+BASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "id_app", "samples")
 
 
-def create_dir(name):
+def _resolve_safe_child(parent_dir, child_name):
+    """Validates a single child path component and ensures it stays inside parent_dir without symlinks."""
+    if not isinstance(child_name, str) or not child_name or "\x00" in child_name:
+        raise ValueError("Invalid path component: must be a non-empty string without null bytes.")
+    if child_name in (".", "..") or os.sep in child_name or (os.altsep and os.altsep in child_name):
+        raise ValueError(f"Unsafe path component rejected: {child_name!r}")
+    if os.path.islink(parent_dir):
+        raise ValueError(f"Refusing to traverse symlink directory: {parent_dir!r}")
+
+    parent_real = os.path.realpath(parent_dir)
+    candidate = os.path.join(parent_real, child_name)
+    if os.path.islink(candidate):
+        raise ValueError(f"Refusing to follow symlink target: {candidate!r}")
+
+    candidate_real = os.path.realpath(candidate)
+    if os.path.commonpath([parent_real, candidate_real]) != parent_real or candidate_real == parent_real:
+        raise ValueError(f"Path traversal rejected: {child_name!r}")
+    return candidate
+
+
+def create_dir(name, base_dir=None):
     """Creates a sample category directory if it does not already exist.
 
     Args:
-        name: Category folder name below BASE_DIR, e.g. "drums".
+        name: Category folder name below base_dir (defaults to BASE_DIR), e.g. "drums".
+        base_dir: Optional root output directory (defaults to BASE_DIR).
 
     Returns:
         The full path of the (now existing) directory.
 
     Side effects:
-        Creates BASE_DIR and the category folder on disk; safe to call repeatedly.
+        Creates base_dir and the category folder on disk; safe to call repeatedly.
     """
-    base = os.path.realpath(BASE_DIR)
-    path = os.path.realpath(os.path.join(base, name))
-    if os.path.commonpath([base, path]) != base:
-        raise ValueError(f"Invalid category directory: {name!r}")
+    root = BASE_DIR if base_dir is None else base_dir
+    if os.path.islink(root):
+        raise ValueError(f"Refusing to write into symlink output root: {root!r}")
+    os.makedirs(root, exist_ok=True)
+    path = _resolve_safe_child(root, name)
 
     # exist_ok makes re-running the script idempotent instead of raising FileExistsError.
     os.makedirs(path, exist_ok=True)
@@ -73,16 +102,13 @@ def save_wav(folder, filename, data):
 
     Args:
         folder: Existing directory to write into (normally from create_dir).
-        filename: File name including the .wav extension.
+        filename: File name including the .wav extension (single filename, no directory traversal).
         data: 1-D float array of samples, nominally in [-1.0, 1.0]; louder values are clipped.
 
     Side effects:
         Writes (or overwrites) one mono WAV file at SAMPLE_RATE.
     """
-    folder_real = os.path.realpath(folder)
-    path = os.path.realpath(os.path.join(folder_real, filename))
-    if os.path.commonpath([folder_real, path]) != folder_real or path == folder_real:
-        raise ValueError(f"Invalid output filename: {filename!r}")
+    path = _resolve_safe_child(folder, filename)
 
     # Clip first: a float above 1.0 would overflow int16 and wrap to a loud negative value (a harsh
     # click). Clipping instead causes only mild distortion on rare peaks.
@@ -91,7 +117,14 @@ def save_wav(folder, filename, data):
     # Scale by 32767 (not 32768) so +1.0 maps to the largest positive int16 and nothing overflows;
     # the one-step asymmetry at -32768 is inaudible.
     data = np.int16(data * 32767)
-    wavfile.write(path, SAMPLE_RATE, data)
+    if wavfile is not None:
+        wavfile.write(path, SAMPLE_RATE, data)
+    else:
+        with wave.open(path, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(SAMPLE_RATE)
+            wf.writeframes(data.astype("<i2", copy=False).tobytes())
 
 
 def generate_kick():
@@ -221,16 +254,33 @@ def generate_pluck():
     return square * env * 0.3
 
 
-def main():
+def parse_args(argv=None):
+    """Parses optional CLI flags for procedural sample generation."""
+    parser = argparse.ArgumentParser(
+        description="Generate royalty-free 16-bit 44.1 kHz starter WAV samples for the I.D. creative suite."
+    )
+    parser.add_argument(
+        "--output-dir",
+        default=BASE_DIR,
+        help="Destination directory for generated drums/bass/synths WAV files (default: id_app/samples).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(output_dir=None):
     """Coordinates batch generation of complete drum, bass, and synth audio sample library.
 
+    Args:
+        output_dir: Optional output directory root (defaults to BASE_DIR).
+
     Side effects:
-        Creates the id_app/samples folder tree and writes seven WAV files; prints progress.
+        Creates the sample folder tree and writes seven WAV files; prints progress.
     """
+    target_dir = BASE_DIR if output_dir is None else os.path.abspath(output_dir)
     print("Synthesizing audio library...")
-    drums = create_dir("drums")
-    bass = create_dir("bass")
-    synths = create_dir("synths")
+    drums = create_dir("drums", base_dir=target_dir)
+    bass = create_dir("bass", base_dir=target_dir)
+    synths = create_dir("synths", base_dir=target_dir)
 
     # Drums come straight from the generator functions above.
     save_wav(drums, "kick.wav", generate_kick())
@@ -248,10 +298,11 @@ def main():
     # Pad: a steady 440 Hz sine for 2 s at low gain (0.2). It is the simplest possible sustained tone and
     # has no fade-in or fade-out, so it can click where it starts and stops.
     save_wav(synths, "pad.wav", np.sin(2 * np.pi * 440 * np.linspace(0, 2, SAMPLE_RATE * 2)) * 0.2)
-    print("Audio library generated at", BASE_DIR)
+    print("Audio library generated at", target_dir)
 
 
 # Only run when executed as a script, so importing the module (for example to reuse generate_kick) has
 # no side effects on disk.
 if __name__ == "__main__":
-    main()
+    cli_args = parse_args()
+    main(output_dir=cli_args.output_dir)
